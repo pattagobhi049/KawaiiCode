@@ -1,0 +1,12 @@
+__pycache__/
+*.pyc
+*.pyo
+.win_build_venv/
+venv/
+build/
+dist/
+*.spec
+.kawaii_snapshots/
+.patta_snapshots/
+.pookie_snapshots/
+settings.json
