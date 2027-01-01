@@ -27,7 +27,7 @@ cat << EOF > "$HOME/.local/share/applications/kawaii-code.desktop"
 Name=KawaiiCode
 Comment=Lightweight anime-themed code editor for Linux & Windows
 Exec=python3 $APP_DIR/main.py
-Icon=$APP_DIR/assets/themes/reze/portrait.png
+Icon=$APP_DIR/assets/app_icon.png
 Terminal=false
 Type=Application
 Categories=Development;IDE;
