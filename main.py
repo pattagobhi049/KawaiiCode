@@ -616,18 +616,13 @@ class PookieCodeWindow(QMainWindow):
         self.collab_name.setPlaceholderText("Your nickname...")
         l.addWidget(self.collab_name)
 
-        host_row = QHBoxLayout()
-        self.collab_port = QLineEdit("5566")
-        self.collab_port.setFixedWidth(68)
-        host_btn = QPushButton("Host Room")
+        host_btn = QPushButton("Create Online Room")
         host_btn.clicked.connect(self._host_collab)
-        host_row.addWidget(self.collab_port)
-        host_row.addWidget(host_btn, stretch=1)
-        l.addLayout(host_row)
+        l.addWidget(host_btn)
 
         join_row = QHBoxLayout()
         self.collab_addr = QLineEdit()
-        self.collab_addr.setPlaceholderText("Friend IP:5566")
+        self.collab_addr.setPlaceholderText("Paste Room Code (e.g. kawaii-1234-abcd)")
         join_btn = QPushButton("Join")
         join_btn.clicked.connect(self._join_collab)
         join_row.addWidget(self.collab_addr, stretch=1)
@@ -661,20 +656,14 @@ class PookieCodeWindow(QMainWindow):
         return (name, ed.toPlainText())
 
     def _host_collab(self) -> None:
-        try:
-            port = int(self.collab_port.text().strip() or "5566")
-        except ValueError:
-            port = 5566
-        ok, info = self.collab.start_host(port, self.collab_name.text().strip())
-        if ok:
-            QApplication.clipboard().setText(info)
-        else:
-            QMessageBox.warning(self, "Host Error", info)
+        code = self.collab.create_online_room(self.collab_name.text().strip())
+        self.collab_addr.setText(code)
+        QApplication.clipboard().setText(code)
 
     def _join_collab(self) -> None:
-        addr = self.collab_addr.text().strip()
-        if addr:
-            self.collab.join_host(addr, self.collab_name.text().strip())
+        code = self.collab_addr.text().strip()
+        if code:
+            self.collab.join_online_room(code, self.collab_name.text().strip())
 
     def _on_collab_status(self, msg: str) -> None:
         self.collab_status.setText(msg)

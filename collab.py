@@ -1,189 +1,125 @@
-"""Live collaborative coding ('Cloud Friends') using PySide6.QtNetwork (zero external deps)."""
+"""Online 'Cloud Friends' live collaborative coding via public HTTPS relay (ntfy.sh) — works anywhere, zero port-forwarding."""
 
 import json
-import socket
+import random
+import threading
+import urllib.request
+import uuid
 from PySide6.QtCore import QObject, Signal
-from PySide6.QtNetwork import QHostAddress, QTcpServer, QTcpSocket
-
-
-def get_local_ip() -> str:
-    try:
-        s = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
-        s.connect(("8.8.8.8", 80))
-        ip = s.getsockname()[0]
-        s.close()
-        return ip
-    except Exception:
-        return "127.0.0.1"
 
 
 class CollabManager(QObject):
-    """Lightweight newline-delimited JSON sync server/client for two+ coders on one page."""
+    """Real-time online collaboration using HTTPS SSE stream + POST (no LAN/port-forward needed)."""
 
     status_changed = Signal(str)
     peers_changed = Signal(list)
     remote_doc_received = Signal(str, str)   # (filename, content)
     chat_received = Signal(str, str)         # (sender, message)
 
+    RELAY_BASE = "https://ntfy.sh"
+
     def __init__(self, parent=None):
         super().__init__(parent)
-        self.server: QTcpServer | None = None
-        self.clients: dict[QTcpSocket, str] = {}
-        self.client_sock: QTcpSocket | None = None
-        self._buffers: dict[QTcpSocket, bytes] = {}
+        self.client_id = uuid.uuid4().hex[:8]
         self.nickname = "Coder"
-        self.is_hosting = False
+        self.room_code = ""
         self.is_connected = False
+        self._stop_event = threading.Event()
+        self._thread: threading.Thread | None = None
+        self._peers: set[str] = set()
         self._current_doc_provider = None
 
     def set_doc_provider(self, fn) -> None:
         self._current_doc_provider = fn
 
-    def start_host(self, port: int, nickname: str) -> tuple[bool, str]:
-        self.stop()
-        self.nickname = nickname or "Host"
-        self.server = QTcpServer(self)
-        if not self.server.listen(QHostAddress.SpecialAddress.Any, port):
-            err = self.server.errorString()
-            self.server = None
-            return False, err
+    def create_online_room(self, nickname: str) -> str:
+        code = f"kawaii-{random.randint(1000, 9999)}-{uuid.uuid4().hex[:4]}"
+        self.join_online_room(code, nickname, is_host=True)
+        return code
 
-        self.server.newConnection.connect(self._on_new_client)
-        self.is_hosting = True
+    def join_online_room(self, room_code: str, nickname: str, is_host: bool = False) -> None:
+        self.stop()
+        self.room_code = room_code.strip()
+        self.nickname = nickname or ("Host" if is_host else "Friend")
+        self._stop_event.clear()
+        self._peers = {self.nickname}
         self.is_connected = True
-        addr = f"{get_local_ip()}:{port}"
-        self.status_changed.emit(f"🟢 Hosting at {addr}")
-        self._emit_peers()
-        return True, addr
+        self.status_changed.emit(f"🟢 Online Room: {self.room_code}")
+        self.peers_changed.emit(sorted(self._peers))
 
-    def join_host(self, host_port: str, nickname: str) -> tuple[bool, str]:
-        self.stop()
-        self.nickname = nickname or "Friend"
-        if ":" in host_port:
-            host, port_s = host_port.rsplit(":", 1)
-            port = int(port_s.strip())
-        else:
-            host, port = host_port.strip(), 5566
-
-        sock = QTcpSocket(self)
-        sock.connected.connect(self._on_client_connected)
-        sock.disconnected.connect(self._on_client_disconnected)
-        sock.readyRead.connect(lambda s=sock: self._on_ready_read(s))
-        sock.errorOccurred.connect(lambda _: self.status_changed.emit(f"🔴 {sock.errorString()}"))
-        self.client_sock = sock
-        self._buffers[sock] = b""
-        sock.connectToHost(host.strip(), port)
-        self.status_changed.emit(f"🟡 Connecting to {host}:{port}...")
-        return True, f"{host}:{port}"
+        self._thread = threading.Thread(target=self._listen_loop, daemon=True)
+        self._thread.start()
+        self._post({"type": "hello", "from": self.client_id, "name": self.nickname})
 
     def stop(self) -> None:
-        if self.server:
-            for c in list(self.clients.keys()):
-                c.close()
-            self.clients.clear()
-            self.server.close()
-            self.server = None
-        if self.client_sock:
-            self.client_sock.close()
-            self.client_sock = None
-        self._buffers.clear()
-        self.is_hosting = False
+        self._stop_event.set()
         self.is_connected = False
+        self.room_code = ""
+        self._peers.clear()
         self.status_changed.emit("⚪ Offline")
         self.peers_changed.emit([])
 
-    def _on_new_client(self) -> None:
-        if not self.server:
-            return
-        while self.server.hasPendingConnections():
-            sock = self.server.nextPendingConnection()
-            self.clients[sock] = "Friend"
-            self._buffers[sock] = b""
-            sock.readyRead.connect(lambda s=sock: self._on_ready_read(s))
-            sock.disconnected.connect(lambda s=sock: self._on_host_client_left(s))
+    def _listen_loop(self) -> None:
+        url = f"{self.RELAY_BASE}/{self.room_code}/json"
+        while not self._stop_event.is_set():
+            try:
+                req = urllib.request.Request(url, headers={"User-Agent": "KawaiiCode/1.0"})
+                with urllib.request.urlopen(req, timeout=60) as resp:
+                    for raw_line in resp:
+                        if self._stop_event.is_set():
+                            break
+                        line = raw_line.decode("utf-8", errors="ignore").strip()
+                        if not line:
+                            continue
+                        outer = json.loads(line)
+                        if outer.get("event") != "message":
+                            continue
+                        msg = json.loads(outer.get("message", "{}"))
+                        if msg.get("from") == self.client_id:
+                            continue
+                        self._handle_msg(msg)
+            except Exception:
+                if not self._stop_event.is_set():
+                    self._stop_event.wait(2.0)
+
+    def _handle_msg(self, msg: dict) -> None:
+        mtype = msg.get("type")
+        name = msg.get("name", "Friend")
+        if mtype == "hello":
+            self._peers.add(name)
+            self.peers_changed.emit(sorted(self._peers))
             if self._current_doc_provider:
                 fname, text = self._current_doc_provider()
-                self._send_to(sock, {"type": "sync", "file": fname, "text": text})
-            self._emit_peers()
-
-    def _on_host_client_left(self, sock: QTcpSocket) -> None:
-        self.clients.pop(sock, None)
-        self._buffers.pop(sock, None)
-        self._emit_peers()
-
-    def _on_client_connected(self) -> None:
-        self.is_connected = True
-        self.status_changed.emit("🟢 Connected to Friend")
-        if self.client_sock:
-            self._send_to(self.client_sock, {"type": "hello", "name": self.nickname})
-
-    def _on_client_disconnected(self) -> None:
-        self.is_connected = False
-        self.status_changed.emit("⚪ Disconnected")
-        self.peers_changed.emit([])
-
-    def _on_ready_read(self, sock: QTcpSocket) -> None:
-        buf = self._buffers.get(sock, b"") + bytes(sock.readAll())
-        while b"\n" in buf:
-            line, buf = buf.split(b"\n", 1)
-            if not line.strip():
-                continue
-            try:
-                msg = json.loads(line.decode("utf-8"))
-                self._handle_msg(sock, msg)
-            except Exception:
-                continue
-        self._buffers[sock] = buf
-
-    def _handle_msg(self, sock: QTcpSocket, msg: dict) -> None:
-        mtype = msg.get("type")
-        if mtype == "hello" and self.is_hosting:
-            self.clients[sock] = msg.get("name", "Friend")
-            self._emit_peers()
-            self._broadcast({"type": "peers", "peers": self._peer_names()}, exclude=None)
-        elif mtype == "peers":
-            self.peers_changed.emit(msg.get("peers", []))
+                self._post({"type": "sync", "from": self.client_id, "name": self.nickname, "file": fname, "text": text})
         elif mtype == "sync":
+            self._peers.add(name)
+            self.peers_changed.emit(sorted(self._peers))
             self.remote_doc_received.emit(msg.get("file", "shared.py"), msg.get("text", ""))
-            if self.is_hosting:
-                self._broadcast(msg, exclude=sock)
         elif mtype == "chat":
-            self.chat_received.emit(msg.get("name", "Friend"), msg.get("text", ""))
-            if self.is_hosting:
-                self._broadcast(msg, exclude=sock)
+            self.chat_received.emit(name, msg.get("text", ""))
 
     def send_doc_update(self, filename: str, text: str) -> None:
-        if not self.is_connected:
-            return
-        msg = {"type": "sync", "file": filename, "text": text}
-        if self.is_hosting:
-            self._broadcast(msg)
-        elif self.client_sock:
-            self._send_to(self.client_sock, msg)
+        if self.is_connected:
+            self._post({"type": "sync", "from": self.client_id, "name": self.nickname, "file": filename, "text": text})
 
     def send_chat(self, text: str) -> None:
         if not self.is_connected or not text.strip():
             return
-        msg = {"type": "chat", "name": self.nickname, "text": text.strip()}
         self.chat_received.emit(self.nickname, text.strip())
-        if self.is_hosting:
-            self._broadcast(msg)
-        elif self.client_sock:
-            self._send_to(self.client_sock, msg)
+        self._post({"type": "chat", "from": self.client_id, "name": self.nickname, "text": text.strip()})
 
-    def _peer_names(self) -> list[str]:
-        return [f"{self.nickname} (Host)"] + list(self.clients.values())
-
-    def _emit_peers(self) -> None:
-        names = self._peer_names() if self.is_hosting else []
-        self.peers_changed.emit(names)
-
-    def _broadcast(self, msg: dict, exclude: QTcpSocket | None = None) -> None:
-        for c in list(self.clients.keys()):
-            if c is not exclude:
-                self._send_to(c, msg)
-
-    def _send_to(self, sock: QTcpSocket, msg: dict) -> None:
-        if sock.state() == QTcpSocket.SocketState.ConnectedState:
-            data = (json.dumps(msg) + "\n").encode("utf-8")
-            sock.write(data)
+    def _post(self, payload: dict) -> None:
+        if not self.room_code:
+            return
+        def _do():
+            try:
+                data = json.dumps(payload).encode("utf-8")
+                req = urllib.request.Request(
+                    f"{self.RELAY_BASE}/{self.room_code}",
+                    data=data,
+                    headers={"Content-Type": "application/json", "User-Agent": "KawaiiCode/1.0"},
+                )
+                urllib.request.urlopen(req, timeout=8).read()
+            except Exception:
+                pass
+        threading.Thread(target=_do, daemon=True).start()
