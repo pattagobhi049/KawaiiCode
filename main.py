@@ -7,7 +7,7 @@ import sys
 from datetime import datetime
 from pathlib import Path
 
-from PySide6.QtCore import QDir, QTimer, Qt
+from PySide6.QtCore import QDir, QSize, QTimer, Qt
 from PySide6.QtGui import QColor, QKeySequence, QPainter, QPainterPath, QPixmap, QShortcut, QTextCursor
 from PySide6.QtWidgets import (
     QApplication,
@@ -34,6 +34,7 @@ from PySide6.QtWidgets import (
 
 from collab import CollabManager
 from editor import CodeEditor
+from icons import make_icon
 from minimap import CodeMinimap
 from terminal import IntegratedTerminal
 from themes import THEMES, CharacterTheme, build_qss
@@ -303,15 +304,17 @@ class PookieCodeWindow(QMainWindow):
 
         tl.addStretch()
 
-        self.search_pill = QPushButton("🔍  Search files...   Ctrl+P")
+        self.search_pill = QPushButton(" Search files...   Ctrl+P")
         self.search_pill.setObjectName("SearchPill")
+        self.search_pill.setIconSize(QSize(14, 14))
         self.search_pill.clicked.connect(self.open_quick_palette)
         tl.addWidget(self.search_pill)
 
         tl.addStretch()
 
-        self.run_btn = QPushButton("▶ Run (F5)")
+        self.run_btn = QPushButton(" Run (F5)")
         self.run_btn.setObjectName("RunBtn")
+        self.run_btn.setIconSize(QSize(13, 13))
         self.run_btn.clicked.connect(self.run_current_file)
         tl.addWidget(self.run_btn)
 
@@ -341,16 +344,18 @@ class PookieCodeWindow(QMainWindow):
         ab_layout.setSpacing(2)
 
         self.act_buttons: list[QPushButton] = []
-        for idx, (icon, tip) in enumerate((
-            ("📁", "Explorer"),
-            ("🔍", "Search in Files"),
-            ("🌿", "Git Source Control"),
-            ("📸", "Snapshots / Backups"),
-            ("👥", "Cloud Friends (Live Coding)"),
-            ("♡", "Pookie Character Theme"),
+        self._act_icon_names = ("files", "search", "git", "backups", "friends", "theme")
+        for idx, (icon_name, tip) in enumerate((
+            ("files", "Explorer"),
+            ("search", "Search in Files"),
+            ("git", "Git Source Control"),
+            ("backups", "Snapshots / Backups"),
+            ("friends", "Cloud Friends (Live Coding)"),
+            ("theme", "Pookie Character Theme"),
         )):
-            b = QPushButton(icon)
+            b = QPushButton()
             b.setObjectName("ActivityBtn")
+            b.setIconSize(QSize(20, 20))
             b.setToolTip(tip)
             b.setProperty("active", idx == 0)
             b.clicked.connect(lambda _, i=idx: self.switch_sidebar(i))
@@ -462,14 +467,15 @@ class PookieCodeWindow(QMainWindow):
         hdr = QHBoxLayout()
         lbl = QLabel("EXPLORER")
         lbl.setObjectName("SidebarHeader")
-        open_btn = QPushButton("📁")
-        open_btn.setFixedSize(26, 24)
-        open_btn.setStyleSheet("padding: 0px;")
-        open_btn.setToolTip("Open Folder")
-        open_btn.clicked.connect(self.open_folder)
+        self.open_folder_btn = QPushButton()
+        self.open_folder_btn.setFixedSize(26, 24)
+        self.open_folder_btn.setIconSize(QSize(15, 15))
+        self.open_folder_btn.setStyleSheet("padding: 0px;")
+        self.open_folder_btn.setToolTip("Open Folder")
+        self.open_folder_btn.clicked.connect(self.open_folder)
         hdr.addWidget(lbl)
         hdr.addStretch()
-        hdr.addWidget(open_btn)
+        hdr.addWidget(self.open_folder_btn)
         l.addLayout(hdr)
 
         self.fs_model = QFileSystemModel()
@@ -543,9 +549,10 @@ class PookieCodeWindow(QMainWindow):
         lbl.setObjectName("SidebarHeader")
         l.addWidget(lbl)
 
-        snap_btn = QPushButton("📸 Create snapshot now")
-        snap_btn.clicked.connect(self._create_snapshot)
-        l.addWidget(snap_btn)
+        self.snap_btn = QPushButton(" Create snapshot now")
+        self.snap_btn.setIconSize(QSize(15, 15))
+        self.snap_btn.clicked.connect(self._create_snapshot)
+        l.addWidget(self.snap_btn)
 
         info = QLabel("Snapshots are saved locally in .kawaii_snapshots/ inside your workspace.")
         info.setWordWrap(True)
@@ -712,6 +719,7 @@ class PookieCodeWindow(QMainWindow):
             btn.setProperty("active", i == index)
             btn.style().unpolish(btn)
             btn.style().polish(btn)
+        self._refresh_icons()
 
         if index == 2:
             self._refresh_git()
@@ -858,6 +866,7 @@ class PookieCodeWindow(QMainWindow):
         self.char_badge.setText(self.theme.badge)
         self.char_quote.setText(self.theme.quotes[0])
         self.status_left.setText(f"{self.theme.badge}  ·  {self.theme.tagline}")
+        self._refresh_icons()
 
         for i in range(self.tabs.count()):
             page = self.tabs.widget(i)
@@ -865,6 +874,16 @@ class PookieCodeWindow(QMainWindow):
                 page.set_theme(self.theme)
 
         self._save_settings()
+
+    def _refresh_icons(self) -> None:
+        t = self.theme
+        for btn, name in zip(self.act_buttons, self._act_icon_names):
+            active = bool(btn.property("active"))
+            btn.setIcon(make_icon(name, t.accent if active else t.text_muted, 20))
+        self.search_pill.setIcon(make_icon("search", t.text_muted, 14))
+        self.run_btn.setIcon(make_icon("play", t.accent_text, 13))
+        self.open_folder_btn.setIcon(make_icon("folder", t.text_primary, 15))
+        self.snap_btn.setIcon(make_icon("backups", t.text_primary, 15))
 
     def cycle_quote(self) -> None:
         self._quote_idx = (self._quote_idx + 1) % len(self.theme.quotes)
