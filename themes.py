@@ -2,6 +2,7 @@
 
 from dataclasses import dataclass
 from pathlib import Path
+import struct
 import sys
 
 BASE_DIR = Path(getattr(sys, "_MEIPASS", Path(__file__).resolve().parent))
@@ -40,11 +41,50 @@ class CharacterTheme:
     term_fg: str
 
 
+def _is_wide(path: Path) -> bool:
+    """Return True if image width > height using fast header read (no external deps)."""
+    try:
+        with open(path, "rb") as f:
+            head = f.read(24)
+            if head[:8] == b"\x89PNG\r\n\x1a\n" and len(head) >= 24:
+                w, h = struct.unpack(">II", head[16:24])
+                return w > h
+            if head[:2] == b"\xff\xd8":
+                f.seek(2)
+                while True:
+                    b = f.read(1)
+                    while b and b != b"\xff":
+                        b = f.read(1)
+                    while b == b"\xff":
+                        b = f.read(1)
+                    if not b:
+                        break
+                    marker = b[0]
+                    if marker in (0xC0, 0xC1, 0xC2, 0xC3, 0xC5, 0xC6, 0xC7, 0xC9, 0xCA, 0xCB, 0xCD, 0xCE, 0xCF):
+                        f.read(3)
+                        h, w = struct.unpack(">HH", f.read(4))
+                        return w > h
+                    if marker in (0xD8, 0xD9):
+                        continue
+                    seg_len = struct.unpack(">H", f.read(2))[0]
+                    f.seek(seg_len - 2, 1)
+    except Exception:
+        pass
+    return "portrait" not in path.stem.lower()
+
+
 def _find_img(folder: Path, kind: str) -> Path:
     if folder.is_dir():
-        imgs = sorted([f for f in folder.iterdir() if f.is_file() and f.suffix.lower() in IMAGE_EXTS])
+        imgs = sorted(
+            [f for f in folder.iterdir() if f.is_file() and f.suffix.lower() in IMAGE_EXTS],
+            key=lambda p: p.stat().st_mtime,
+            reverse=True,
+        )
         for f in imgs:
-            if kind in f.stem.lower():
+            wide = _is_wide(f)
+            if kind == "wallpaper" and wide:
+                return f
+            if kind == "portrait" and not wide:
                 return f
         if imgs:
             return imgs[0]
