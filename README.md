@@ -24,7 +24,7 @@
 
 - **⚡ Minimalist IDE Layout**: Slim top bar with centered **Quick Jump (`Ctrl+P`)**, 44px **Activity Bar**, breadcrumb bar, and clickable **Code Minimap**.
 - **🌐 Online Cloud Friends (Live Collaborative Coding)**: Create an online Room Code (`kawaii-XXXX-XXXX`) and code together with a friend anywhere in the world over HTTPS—zero port-forwarding required, with built-in **Friend Chat**.
-- **🎨 Full Character Themes**: Drop your own `wallpaper.jpg` + `portrait.jpg` into `assets/themes/<character>/` to transform the entire IDE (wallpaper backdrop, portrait card, syntax colors, and terminal palette).
+- **Full Character Themes**: **23 AI-generated 16:9 anime character themes** included right out of the box (auto-selects the newest widescreen wallpaper & portrait from `assets/themes/<character>/`), paired with **MingCute Line** rounded minimalist icons tinted dynamically to match each theme.
 - **💻 Real Integrated Terminal (`Ctrl+` `)** & **One-Click Run (`F5`)**: Native Linux `pty` on Linux/Kali and `cmd.exe` on Windows, with auto-runners for Python, JS/TS, Go, C, C++, Rust, and Shell.
 - **📸 Local Snapshots & Git**: One-click workspace snapshots (`.kawaii_snapshots/`) + built-in Git stage & commit panel.
 
@@ -36,7 +36,7 @@
 <img src="docs/ui_cloud_friends.png" alt="KawaiiCode Cloud Friends Panel" width="85%" />
 </div>
 
-1. Click the **`👥` Cloud Friends** icon on the left Activity Bar.
+1. Click the **Cloud Friends** (two-people) icon on the left Activity Bar.
 2. **Host**: Enter your nickname and click **Create Online Room** (your Room Code copies to clipboard automatically).
 3. **Friend** *(anywhere on the internet)*: Enter their nickname, paste the Room Code, and click **Join**.
 4. Both coders edit the same file in real time and chat right in the sidebar!
@@ -69,7 +69,7 @@ python3 ~/KawaiiCode/main.py
 
 ## 🎨 Adding Custom Character Themes
 
-`assets/themes/` is gitignored so you can use any personal anime wallpapers/portraits locally:
+All **23 AI-generated character themes** are bundled in `assets/themes/`. You can drop any new image inside a folder and KawaiiCode automatically picks the newest widescreen image (`width > height`) for the wallpaper and portrait (`height >= width`) for the card:
 ```text
 assets/themes/
 ├── reze/
